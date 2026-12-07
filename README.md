@@ -76,9 +76,20 @@ python -m src.network_pivot_tool --network 192.168.1.0/24
 | `src/network_scanner.py` | TCP/UDP port scanning and service discovery |
 | `src/security_auditor.py` | Vulnerability-oriented checks and report generation |
 | `src/network_pivot_tool.py` | Subnet host discovery, gateway detection, and path analysis |
+| `src/persistence_audit.py` | Read-only inventory of autostart/persistence entries |
 | `src/utils/` | Shared logging and output-formatting helpers |
 
 See [docs/tool_documentation.md](docs/tool_documentation.md) for full details and [docs/getting_started.md](docs/getting_started.md) for a walkthrough.
+
+## Defensive Guides
+
+Detection and hardening, from the defender's side — see [docs/defensive/](docs/defensive/):
+
+- Detecting WiFi deauth floods, rogue APs, and jamming — and blunting them with 802.11w PMF and WPA3
+- Auditing your own machines for weak credential storage and unprotected SSH keys
+- Inventorying autostart persistence and reviewing it against a baseline
+- Spotting exfiltration and beaconing in DNS and firewall logs
+- Sysmon signals for process injection and telemetry tampering
 
 ## Documentation
 

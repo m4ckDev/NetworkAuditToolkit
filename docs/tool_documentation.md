@@ -71,6 +71,22 @@ log in to, proxy through, or relay traffic via any discovered host.
 
 ---
 
+## persistence_audit.py
+
+Read-only inventory of autostart (persistence) entries on the machine you run
+it on: crontabs, autostart folders, systemd user units, LaunchAgents, and
+Windows registry Run keys, depending on platform.
+
+| Flag | Meaning |
+| --- | --- |
+| `--output` / `--format` | Save the inventory (text, json, csv) |
+
+It lists names, registered commands, and locations only — it never modifies
+entries and never prints file contents. Review method:
+[docs/defensive/persistence-audit.md](defensive/persistence-audit.md).
+
+---
+
 ## utils
 
 - `logging_config.get_logger(name)` — consistent stderr logging across tools
