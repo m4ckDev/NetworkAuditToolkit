@@ -87,6 +87,19 @@ entries and never prints file contents. Review method:
 
 ---
 
+## Defensive scripts
+
+| Script | Input | Flags |
+| --- | --- | --- |
+| `dns_log_analyzer.py` | `--log` a Pi-hole or generic DNS query log | Long labels, high-entropy labels, TXT-heavy domains, high volume, metronome-regular timing (possible beaconing) |
+| `rogue_ap_detector.py` | `--survey` airodump-ng CSV, `--inventory` your AP list | Your SSID on an unknown BSSID; privacy weaker than inventory |
+| `ssh_key_audit.py` | `--dir` (default `~/.ssh`) | Keys with group/other-readable permissions; keys with no passphrase |
+
+All three are offline and read-only: they analyze files and folders you point
+them at. Background and review method live in [docs/defensive/](defensive/).
+
+---
+
 ## utils
 
 - `logging_config.get_logger(name)` — consistent stderr logging across tools

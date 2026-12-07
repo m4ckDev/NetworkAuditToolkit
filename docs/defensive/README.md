@@ -14,4 +14,14 @@ defender's chair, and the controls that make them fail or get caught.
 - [Injection & tampering detection](injection-tampering-detection.md) —
   Sysmon signals for process injection, and spotting blinded ETW/AMSI/logging
 
-Every guide assumes systems you own or are authorized to assess.
+## Companion scripts
+
+- `src/persistence_audit.py` — autostart inventory for the persistence guide
+- `src/dns_log_analyzer.py` — flags long/high-entropy labels, TXT-heavy domains,
+  and metronome-regular query timing in a DNS log you supply
+- `src/rogue_ap_detector.py` — diffs an airodump-ng survey CSV against your AP
+  inventory and flags unknown BSSIDs on your SSIDs
+- `src/ssh_key_audit.py` — reports permissions and passphrase status for your
+  own SSH keys (names and status only, never key material)
+
+Every guide and script assumes systems you own or are authorized to assess.

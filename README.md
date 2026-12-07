@@ -77,6 +77,9 @@ python -m src.network_pivot_tool --network 192.168.1.0/24
 | `src/security_auditor.py` | Vulnerability-oriented checks and report generation |
 | `src/network_pivot_tool.py` | Subnet host discovery, gateway detection, and path analysis |
 | `src/persistence_audit.py` | Read-only inventory of autostart/persistence entries |
+| `src/dns_log_analyzer.py` | Offline DNS log analysis for exfiltration/beacon patterns |
+| `src/rogue_ap_detector.py` | Compare a WiFi survey against your AP inventory to flag rogue APs |
+| `src/ssh_key_audit.py` | Hygiene check for your own SSH keys (permissions, passphrases) |
 | `src/utils/` | Shared logging and output-formatting helpers |
 
 See [docs/tool_documentation.md](docs/tool_documentation.md) for full details and [docs/getting_started.md](docs/getting_started.md) for a walkthrough.
