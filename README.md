@@ -71,18 +71,122 @@ python -m src.network_pivot_tool --network 192.168.1.0/24
 
 ## Tools
 
+
+## 🛠️ Toolkit Overview
+
 | Tool | Purpose |
-| --- | --- |
+|---|---|
 | `src/network_scanner.py` | TCP/UDP port scanning and service discovery |
-| `src/security_auditor.py` | Vulnerability-oriented checks and report generation |
-| `src/network_pivot_tool.py` | Subnet host discovery, gateway detection, and path analysis |
-| `src/persistence_audit.py` | Read-only inventory of autostart/persistence entries |
-| `src/dns_log_analyzer.py` | Offline DNS log analysis for exfiltration/beacon patterns |
-| `src/rogue_ap_detector.py` | Compare a WiFi survey against your AP inventory to flag rogue APs |
-| `src/ssh_key_audit.py` | Hygiene check for your own SSH keys (permissions, passphrases) |
-| `src/utils/` | Shared logging and output-formatting helpers |
+| `src/security_auditor.py` | Vulnerability assessment and report generation |
+| `src/network_pivot_tool.py` | Subnet host discovery, gateway detection, and network path analysis |
+| `src/persistence_audit.py` | Read-only inventory of autostart and persistence entries |
+| `redteam/reconnaissance/target_mapper.py` | Advanced target reconnaissance with automated reporting |
+| `redteam/privilege_escalation/system_auditor.py` | Comprehensive privilege escalation assessment |
+| `blueteam/detection/threat_hunter.py` | Proactive threat hunting and indicator of compromise (IOC) matching |
+| `blueteam/response/incident_responder.py` | Incident response framework with forensic capabilities |
 
 See [docs/tool_documentation.md](docs/tool_documentation.md) for full details and [docs/getting_started.md](docs/getting_started.md) for a walkthrough.
+
+
+## 🔴 Red Team Operations
+
+The `redteam/` directory contains offensive security tools designed for authorized penetration testing and security assessments.
+
+### Reconnaissance (`redteam/reconnaissance/`)
+
+| Tool | Capabilities |
+|---|---|
+| `target_mapper.py` | Subdomain enumeration, port scanning, service fingerprinting, and automated reporting |
+
+### Privilege Escalation (`redteam/privilege_escalation/`)
+
+| Tool | Capabilities |
+|---|---|
+| `system_auditor.py` | SUID binary auditing, world-writable file detection, cron job analysis, sudoers configuration review, and user enumeration |
+
+### Development Roadmap
+
+| Category | Description | Status |
+|---|---|---|
+| Lateral Movement | Authorized network segmentation and lateral movement assessments | Planned |
+| Persistence | Persistence detection and controlled security validation | Planned |
+| Exfiltration | Controlled data loss prevention testing | Planned |
+
+---
+
+## 🔵 Blue Team Operations
+
+The `blueteam/` directory contains defensive security tools designed for threat detection, security monitoring, incident response, and digital forensics.
+
+### Threat Detection (`blueteam/detection/`)
+
+| Tool | Capabilities |
+|---|---|
+| `threat_hunter.py` | IOC matching, suspicious process detection, network connection analysis, filesystem scanning, and threat scoring |
+
+### Incident Response (`blueteam/response/`)
+
+| Tool | Capabilities |
+|---|---|
+| `incident_responder.py` | Memory capture, log collection, forensic evidence gathering, system isolation, and forensic image creation |
+
+### Development Roadmap
+
+| Category | Description | Status |
+|---|---|---|
+| Forensics | Digital forensic analysis and evidence collection | Planned |
+| Hardening | System configuration auditing and security hardening | Planned |
+| Monitoring | Continuous security monitoring and alerting | Planned |
+
+---
+
+## 🚀 Usage Examples
+
+### Red Team Operations
+
+**Target Reconnaissance**
+
+```bash
+python3 redteam/reconnaissance/target_mapper.py example.com
+```
+
+**Privilege Escalation Audit**
+
+```bash
+sudo python3 redteam/privilege_escalation/system_auditor.py
+```
+
+### Blue Team Operations
+
+**Threat Hunting**
+
+```bash
+sudo python3 blueteam/detection/threat_hunter.py
+```
+
+**Incident Response**
+
+```bash
+sudo python3 blueteam/response/incident_responder.py
+```
+
+---
+
+## ⚠️ Legal Disclaimer
+
+This toolkit is intended exclusively for:
+
+- Authorized penetration testing
+- Defensive security operations
+- Independent security research
+- Cybersecurity education
+- Controlled laboratory environments
+
+Only use these tools against systems you own or have explicit authorization to assess.
+
+Users are responsible for ensuring compliance with applicable laws, regulations, and authorized testing scopes.
+
+Review tool behavior before executing with elevated privileges. Incident response operations may modify system state.
 
 ## Defensive Guides
 
